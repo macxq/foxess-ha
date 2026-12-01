@@ -61,6 +61,121 @@ async def test_set_schedule_service_call(hass):
 
 
 @pytest.mark.asyncio
+async def test_set_schedule_warns_on_flat_extra_param_fields(hass, caplog):
+    """Test flat SoC/Power fields warn but are still forwarded to the API."""
+    import logging
+
+    coordinator = AsyncMock()
+    coordinator.data = {"addressbook": {"hasBattery": True}}
+    coordinator.devicesn = "SN123"
+    coordinator.apiKey = "TEST_KEY"
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"deviceSN": "SN123", "apiKey": "TEST_KEY", "has_battery": True},
+        entry_id="mock_entry",
+    )
+    with patch.dict(
+        hass.data,
+        {
+            DOMAIN: {
+                entry.entry_id: {
+                    "coordinator": coordinator,
+                    "apiKey": "TEST_KEY",
+                    "deviceSN": "SN123",
+                }
+            }
+        },
+    ):
+        async_setup_services(hass)
+        with patch("custom_components.foxess.FoxESSApiClient.async_set_scheduler_groups", new_callable=AsyncMock) as mock_groups, \
+             patch("custom_components.foxess.FoxESSApiClient.async_set_scheduler_flag", new_callable=AsyncMock) as mock_flag:
+            mock_groups.return_value = (FetchResult.OK, {"errno": 0, "msg": "success"}, 40.0)
+            mock_flag.return_value = (FetchResult.OK, {"errno": 0, "msg": "success"}, 40.0)
+
+            groups = [
+                {
+                    "enable": 1,
+                    "startHour": 3,
+                    "workMode": "ForceCharge",
+                    "minSocOnGrid": 10,
+                    "fdSoc": 80,
+                    "maxSoc": 80,
+                    "fdPwr": 5000,
+                }
+            ]
+            with caplog.at_level(logging.WARNING):
+                await hass.services.async_call(
+                    DOMAIN,
+                    "set_schedule",
+                    {"device_sn": "SN123", "groups": groups, "enable": True},
+                    blocking=True,
+                )
+
+            assert "group 0 sets fdSoc, maxSoc, fdPwr, minSocOnGrid at the top level" in caplog.text
+            assert "extraParam" in caplog.text
+            mock_groups.assert_called_once_with("SN123", "TEST_KEY", groups, False)
+
+
+@pytest.mark.asyncio
+async def test_set_schedule_no_warning_when_extra_param_nested(hass, caplog):
+    """Test correctly nested extraParam fields do not warn."""
+    import logging
+
+    coordinator = AsyncMock()
+    coordinator.data = {"addressbook": {"hasBattery": True}}
+    coordinator.devicesn = "SN123"
+    coordinator.apiKey = "TEST_KEY"
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"deviceSN": "SN123", "apiKey": "TEST_KEY", "has_battery": True},
+        entry_id="mock_entry",
+    )
+    with patch.dict(
+        hass.data,
+        {
+            DOMAIN: {
+                entry.entry_id: {
+                    "coordinator": coordinator,
+                    "apiKey": "TEST_KEY",
+                    "deviceSN": "SN123",
+                }
+            }
+        },
+    ):
+        async_setup_services(hass)
+        with patch("custom_components.foxess.FoxESSApiClient.async_set_scheduler_groups", new_callable=AsyncMock) as mock_groups, \
+             patch("custom_components.foxess.FoxESSApiClient.async_set_scheduler_flag", new_callable=AsyncMock) as mock_flag:
+            mock_groups.return_value = (FetchResult.OK, {"errno": 0, "msg": "success"}, 40.0)
+            mock_flag.return_value = (FetchResult.OK, {"errno": 0, "msg": "success"}, 40.0)
+
+            groups = [
+                {
+                    "enable": 1,
+                    "startHour": 3,
+                    "workMode": "ForceCharge",
+                    "extraParam": {
+                        "minSocOnGrid": 10,
+                        "fdSoc": 80,
+                        "maxSoc": 80,
+                        "fdPwr": 5000,
+                    },
+                }
+            ]
+            with caplog.at_level(logging.WARNING):
+                await hass.services.async_call(
+                    DOMAIN,
+                    "set_schedule",
+                    {"device_sn": "SN123", "groups": groups, "enable": True},
+                    blocking=True,
+                )
+
+            assert "at the top level" not in caplog.text
+            mock_groups.assert_called_once_with("SN123", "TEST_KEY", groups, False)
+
+
+@pytest.mark.asyncio
 async def test_set_schedule_service_exceeds_max_groups(hass):
     """Test calling foxess.set_schedule with more than 8 groups raises an error."""
     with patch.dict(hass.data, {DOMAIN: {}}):

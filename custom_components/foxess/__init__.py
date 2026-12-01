@@ -29,6 +29,8 @@ PLATFORMS = [Platform.SENSOR, Platform.SELECT, Platform.NUMBER, Platform.SWITCH]
 SERVICE_SET_SCHEDULE = "set_schedule"
 SERVICE_SET_FORCE_CHARGE_TIMES = "set_force_charge_times"
 
+SCHEDULE_EXTRA_PARAM_FIELDS = ("fdSoc", "maxSoc", "fdPwr", "minSocOnGrid")
+
 SET_SCHEDULE_SCHEMA = vol.Schema(
     {
         vol.Required("device_sn"): cv.string,
@@ -116,6 +118,22 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 f"FoxESS Cloud scheduler supports a maximum of {MAX_SCHEDULER_GROUPS} schedule slots, "
                 f"but received {len(groups)}. Please limit your schedule to {MAX_SCHEDULER_GROUPS} groups or fewer."
             )
+
+        for index, group in enumerate(groups):
+            if not isinstance(group, dict):
+                continue
+            misplaced = [key for key in SCHEDULE_EXTRA_PARAM_FIELDS if key in group]
+            if misplaced:
+                _LOGGER.warning(
+                    "foxess.set_schedule group %d sets %s at the top level. FoxESS Cloud "
+                    "accepts the request but silently ignores these fields unless they are "
+                    "nested under extraParam, so the inverter may fall back to its default "
+                    "50%% SoC. Move them into the group's extraParam block, e.g. "
+                    "extraParam: {%s}.",
+                    index,
+                    ", ".join(misplaced),
+                    ", ".join(f"{key}: ..." for key in misplaced),
+                )
 
         target_coordinator, client, target_api_key = _get_target_device_info(device_sn)
         if not target_api_key:
