@@ -1,5 +1,15 @@
 # Releases
 
+## [v0.61.3]
+```yaml
+title: "Warn on Misplaced Scheduler SoC/Power Fields (#419)"
+date: "2026-12-01"
+```
+
+### ⚠️ `foxess.set_schedule` Misplaced `extraParam` Warning (#419)
+- **Silent-Failure Warning**: FoxESS Cloud accepts `fdSoc`, `maxSoc`, `fdPwr` and `minSocOnGrid` at the top level of a schedule group but silently ignores them, leaving the inverter on its 50% SoC default. The integration now logs a `WARNING` naming the affected group and the misplaced fields, and points to the correct `extraParam` nesting.
+- **Clearer Documentation**: The required `extraParam` nesting is now called out explicitly in `README.md` and the `services.yaml` description, alongside the existing correct YAML example.
+
 ## [v0.61.2]
 ```yaml
 title: "North American FoxESS Cloud API Region Support (#416)"

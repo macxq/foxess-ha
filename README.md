@@ -157,6 +157,7 @@ Overwrites the FoxESS Mode Scheduler with configured time slots and operating mo
 >   - **`ForceCharge`:** `extraParam.maxSoc` specifies the charge-to target (*Period Max SOC*).
 >   - **`SelfUse`:** `extraParam.minSocOnGrid` specifies the minimum discharge floor (*Period Min SOC*).
 >   - **`Backup`:** Prevents household battery discharge; `extraParam.minSocOnGrid` specifies the floor.
+> - **Nesting:** `fdSoc`, `maxSoc`, `fdPwr` and `minSocOnGrid` **must be nested inside `extraParam`**. If placed at the top level of a group, FoxESS Cloud accepts the request but silently ignores them, and the inverter falls back to its default 50% SoC. The integration logs a warning when it detects this mistake.
 > - **Remaining Time Mode:** Writing a schedule resets the FoxESS app's *Remaining Time Mode* to `Self-use`. If you want idle periods outside active charging windows to hold charge rather than discharge, define explicit `Backup` groups.
 
 ```yaml

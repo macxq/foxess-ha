@@ -11,7 +11,7 @@ set_schedule:
         text:
     groups:
       name: Schedule groups
-      description: List of up to 8 schedule groups defining time periods and work modes. Note that for ForceCharge groups, extraParam.maxSoc sets the target charge level ("Period Max SOC"), while for SelfUse/Backup groups, extraParam.minSocOnGrid sets the floor ("Period Min SOC"). Writing a schedule resets the cloud Remaining Time Mode to Self-use.
+      description: List of up to 8 schedule groups defining time periods and work modes. Note that for ForceCharge groups, extraParam.maxSoc sets the target charge level ("Period Max SOC"), while for SelfUse/Backup groups, extraParam.minSocOnGrid sets the floor ("Period Min SOC"). The fields fdSoc, maxSoc, fdPwr and minSocOnGrid must be nested inside a group's extraParam block; placed at the group's top level they are silently ignored by FoxESS Cloud and the inverter falls back to its default 50% SoC. Writing a schedule resets the cloud Remaining Time Mode to Self-use.
       required: true
       selector:
         object:
