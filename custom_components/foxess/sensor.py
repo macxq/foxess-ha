@@ -43,6 +43,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
+    UpdateFailed,
 )
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util.ssl import SSLCipherList
@@ -80,6 +81,7 @@ from .const import (
     DEFAULT_NAME,
     DEFAULT_REDUCE_API_CALLS,
     DEFAULT_TIMEOUT,
+    AUTH_FAILED_GRACE,
     DOMAIN,
     FetchResult,
     RETRY_IN_5_MINS,
@@ -134,6 +136,7 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
 
 token = None
 timeslice = {}
+auth_failed_since = {}
 last_api = 0
 LastHour = 0
 RestrictGetVar = False
@@ -269,6 +272,14 @@ class FoxDataUpdateCoordinator(DataUpdateCoordinator):
                 f"Failed to connect to FoxESS Cloud: {self.last_exception or 'initial refresh failed'}"
             )
 
+    def _auth_failed(self) -> Exception:
+        """Return the error for rejected credentials: retry at first, re-auth if it persists (#423)."""
+        now = dt_util.utcnow()
+        since = auth_failed_since.setdefault(self.devicesn, now)
+        if now - since >= AUTH_FAILED_GRACE:
+            return ConfigEntryAuthFailed("FoxESS API key rejected")
+        return UpdateFailed("FoxESS API key rejected, retrying on next poll")
+
     async def async_update_data(self) -> dict:
         """Fetch data from FoxESS Cloud."""
         global token, timeslice, LastHour, last_api, RestrictGetVar, xtzone, V1_Api, Evo
@@ -307,7 +318,8 @@ class FoxDataUpdateCoordinator(DataUpdateCoordinator):
                 )
                 if gen_error is FetchResult.AUTH_FAILED:
                     if config_entry is not None:
-                        raise ConfigEntryAuthFailed("FoxESS API key rejected")
+                        timeslice[devicesn] = tslice - 1  # retry in 1 minute
+                        raise self._auth_failed()
                     _LOGGER.error(
                         "FoxESS API authentication failed in daily generation. "
                         "Update your apiKey in configuration.yaml and restart."
@@ -320,8 +332,9 @@ class FoxDataUpdateCoordinator(DataUpdateCoordinator):
                     )
                     self.daily_gen_timer = self.daily_gen_retry_interval
                 else:
+                    auth_failed_since.pop(devicesn, None)
                     self.daily_gen_timer = self.daily_gen_interval
-            except ConfigEntryAuthFailed:
+            except (ConfigEntryAuthFailed, UpdateFailed):
                 raise
             except Exception as err:
                 _LOGGER.warning(
@@ -345,12 +358,15 @@ class FoxDataUpdateCoordinator(DataUpdateCoordinator):
                     geterror = await getOADeviceDetail(self.hass, allData, devicesn, apiKey)
                 if geterror is FetchResult.AUTH_FAILED:
                     if config_entry is not None:
-                        raise ConfigEntryAuthFailed("FoxESS API key rejected")
+                        timeslice[devicesn] = tslice - 1  # retry in 1 minute
+                        raise self._auth_failed()
                     _LOGGER.error(
                         "FoxESS API authentication failed. "
                         "Update your apiKey in configuration.yaml and restart."
                     )
                     return allData
+                if not geterror:
+                    auth_failed_since.pop(devicesn, None)
                 await asyncio.sleep(1)  # OpenAPI demand
             if not geterror:
                 if allData["addressbook"]["status"] is not None:
@@ -374,13 +390,15 @@ class FoxDataUpdateCoordinator(DataUpdateCoordinator):
                     )
                     if geterror is FetchResult.AUTH_FAILED:
                         if config_entry is not None:
-                            raise ConfigEntryAuthFailed("FoxESS API key rejected")
+                            timeslice[devicesn] = tslice - 1  # retry in 1 minute
+                            raise self._auth_failed()
                         _LOGGER.error(
                             "FoxESS API authentication failed. "
                             "Update your apiKey in configuration.yaml and restart."
                         )
                         return allData
                     if not geterror:
+                        auth_failed_since.pop(devicesn, None)
                         if report_due:  # do at startup and periodically (every 15m or 60m)
                             await asyncio.sleep(1)  # OpenAPI demand limit
                             geterror = await getReport(self.hass, allData, apiKey, devicesn)

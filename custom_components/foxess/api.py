@@ -167,6 +167,13 @@ class FoxESSApiClient:
 
                 if resp.status == 401:
                     _LOGGER.warning("FoxESS API rejected credentials (HTTP 401)")
+                    if _LOGGER.isEnabledFor(logging.DEBUG):
+                        _LOGGER.debug(
+                            "FoxESS API HTTP 401 for %s %s, response body: %r",
+                            method,
+                            path,
+                            await resp.text(),
+                        )
                     return FetchResult.AUTH_FAILED, None, elapsed_ms
 
                 try:
