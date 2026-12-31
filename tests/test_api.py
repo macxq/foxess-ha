@@ -62,6 +62,29 @@ async def test_api_client_http_401():
 
 
 @pytest.mark.asyncio
+async def test_api_client_http_401_logs_endpoint_and_body(caplog):
+    """Verify HTTP 401 logs the endpoint and response body, without the key (#423)."""
+    import logging
+
+    mock_resp = AsyncMock()
+    mock_resp.status = 401
+    mock_resp.text.return_value = "made-up 401 body"
+
+    mock_session = MagicMock()
+    mock_session.request.return_value.__aenter__.return_value = mock_resp
+
+    client = FoxESSApiClient(session=mock_session)
+    with caplog.at_level(logging.DEBUG):
+        res, data, _ = await client.async_request("GET", "/op/v0/test", "secret_key")
+
+    assert res == FetchResult.AUTH_FAILED
+    assert data is None
+    assert "/op/v0/test" in caplog.text
+    assert "made-up 401 body" in caplog.text
+    assert "secret_key" not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_api_client_auth_errno():
     """Verify auth errno in response body returns FetchResult.AUTH_FAILED."""
     for errno in _AUTH_ERRNO:

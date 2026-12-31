@@ -40,6 +40,9 @@ RETRY_NEXT_SLOT = -1
 RETRY_IN_5_MINS = 25
 RETRY_IN_10_MINS = 20
 
+# How long rejected credentials are retried before re-authentication is requested (#423)
+AUTH_FAILED_GRACE = timedelta(minutes=30)
+
 # API Endpoints
 _ENDPOINT_OA_DOMAIN = API_DOMAIN_GLOBAL
 _ENDPOINT_OA_BATTERY_SETTINGS = "/op/v0/device/battery/soc/get?sn="

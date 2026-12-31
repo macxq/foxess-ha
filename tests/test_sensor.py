@@ -1,5 +1,6 @@
 """Tests for FoxESS sensor setup and multi-inverter handling."""
 
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -7,6 +8,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from custom_components.foxess import sensor
 
 
@@ -1314,3 +1317,122 @@ async def test_device_detail_accepts_msg_with_full_stop(hass: HomeAssistant):
     assert allData["addressbook"]["plantName"] == "Home"
     assert allData["addressbook"]["masterVersion"] == "1.58"
     assert isinstance(allData["addressbook"]["batteryList"], list)
+
+
+def _auth_retry_coordinator(hass: HomeAssistant, devicesn: str):
+    """Build a coordinator bound to a config entry for the auth retry tests."""
+    config = {
+        sensor.CONF_NAME: "Test Inverter",
+        sensor.CONF_DEVICEID: devicesn,
+        sensor.CONF_DEVICESN: devicesn,
+        sensor.CONF_APIKEY: "key_test",
+    }
+    entry = MockConfigEntry(domain=sensor.DOMAIN, data=config, unique_id=devicesn)
+    entry.add_to_hass(hass)
+    return sensor.FoxDataUpdateCoordinator(hass, config, config_entry=entry)
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_single_auth_failure_is_retried_on_next_poll(hass: HomeAssistant):
+    """A single rejected call must not stop polling; the next poll retries it (#423)."""
+    coordinator = _auth_retry_coordinator(hass, "SN_TEST_AUTH_RETRY")
+
+    def detail_ok(h, allData, sn, key):
+        allData["addressbook"]["status"] = "1"
+        return sensor.FetchResult.OK
+
+    with patch("custom_components.foxess.sensor.getOADeviceDetail", return_value=sensor.FetchResult.AUTH_FAILED) as mock_detail, \
+         patch("custom_components.foxess.sensor.getRaw", return_value=sensor.FetchResult.OK) as mock_raw, \
+         patch("custom_components.foxess.sensor.getReport", return_value=sensor.FetchResult.OK), \
+         patch("custom_components.foxess.sensor.getOABatterySettings", new_callable=AsyncMock), \
+         patch("custom_components.foxess.sensor.getReportDailyGeneration", return_value=sensor.FetchResult.OK), \
+         patch("custom_components.foxess.sensor.asyncio.sleep", new_callable=AsyncMock):
+
+        with pytest.raises(UpdateFailed):
+            await coordinator.async_update_data()
+        assert mock_detail.call_count == 1
+        assert mock_raw.call_count == 0
+
+        # Next poll, one minute later: the same call is tried again and works
+        mock_detail.side_effect = detail_ok
+        data = await coordinator.async_update_data()
+        assert mock_detail.call_count == 2
+        assert mock_raw.call_count == 1
+        assert data["online"] is True
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_persistent_auth_failure_requests_reauth(hass: HomeAssistant, freezer):
+    """Re-authentication is requested only once the rejection has lasted AUTH_FAILED_GRACE (#423)."""
+    coordinator = _auth_retry_coordinator(hass, "SN_TEST_AUTH_PERSIST")
+
+    def detail_ok(h, allData, sn, key):
+        allData["addressbook"]["status"] = "1"
+        return sensor.FetchResult.OK
+
+    with patch("custom_components.foxess.sensor.getOADeviceDetail", return_value=sensor.FetchResult.AUTH_FAILED) as mock_detail, \
+         patch("custom_components.foxess.sensor.getRaw", return_value=sensor.FetchResult.AUTH_FAILED), \
+         patch("custom_components.foxess.sensor.getReport", return_value=sensor.FetchResult.OK), \
+         patch("custom_components.foxess.sensor.getOABatterySettings", new_callable=AsyncMock), \
+         patch("custom_components.foxess.sensor.getReportDailyGeneration", return_value=sensor.FetchResult.OK), \
+         patch("custom_components.foxess.sensor.asyncio.sleep", new_callable=AsyncMock):
+
+        with pytest.raises(UpdateFailed):
+            await coordinator.async_update_data()
+
+        # Still rejected just before the grace period ends: keep retrying
+        freezer.tick(sensor.AUTH_FAILED_GRACE - timedelta(minutes=1))
+        with pytest.raises(UpdateFailed):
+            await coordinator.async_update_data()
+
+        # Still rejected once the grace period has passed: ask for re-authentication
+        freezer.tick(timedelta(minutes=1))
+        with pytest.raises(ConfigEntryAuthFailed):
+            await coordinator.async_update_data()
+
+        # A successful call clears the record, so a later rejection is retried again
+        mock_detail.side_effect = detail_ok
+        with pytest.raises(UpdateFailed):
+            await coordinator.async_update_data()
+        assert "SN_TEST_AUTH_PERSIST" in sensor.auth_failed_since
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_daily_generation_auth_failure_is_retried(hass: HomeAssistant):
+    """A rejected daily generation call is retried instead of stopping polling (#423)."""
+    coordinator = _auth_retry_coordinator(hass, "SN_TEST_AUTH_DAILY")
+
+    with patch("custom_components.foxess.sensor.getOADeviceDetail", return_value=sensor.FetchResult.OK), \
+         patch("custom_components.foxess.sensor.getReportDailyGeneration", return_value=sensor.FetchResult.AUTH_FAILED) as mock_gen, \
+         patch("custom_components.foxess.sensor.asyncio.sleep", new_callable=AsyncMock):
+
+        with pytest.raises(UpdateFailed):
+            await coordinator.async_update_data()
+
+        mock_gen.return_value = sensor.FetchResult.OK
+        await coordinator.async_update_data()
+        assert mock_gen.call_count == 2
+        assert "SN_TEST_AUTH_DAILY" not in sensor.auth_failed_since
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_daily_generation_auth_failure_retries_same_slot(hass: HomeAssistant):
+    """A rejected daily generation call must not drop the poll slot it ran in (#423)."""
+    devicesn = "SN_TEST_AUTH_DAILY_SLOT"
+    coordinator = _auth_retry_coordinator(hass, devicesn)
+
+    with patch("custom_components.foxess.sensor.getOADeviceDetail", return_value=sensor.FetchResult.OK) as mock_detail, \
+         patch("custom_components.foxess.sensor.getReportDailyGeneration", return_value=sensor.FetchResult.AUTH_FAILED) as mock_gen, \
+         patch("custom_components.foxess.sensor.asyncio.sleep", new_callable=AsyncMock):
+
+        with pytest.raises(UpdateFailed):
+            await coordinator.async_update_data()
+        # The rejection came before the main poll, so the slot is still to be done
+        assert mock_detail.call_count == 0
+        assert sensor.timeslice[devicesn] == sensor.RETRY_NEXT_SLOT
+
+        # Next poll, one minute later: the same slot runs and device detail is fetched
+        mock_gen.return_value = sensor.FetchResult.OK
+        await coordinator.async_update_data()
+        assert mock_gen.call_count == 2
+        assert mock_detail.call_count == 1
